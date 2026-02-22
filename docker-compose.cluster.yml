@@ -1,0 +1,151 @@
+# Keycloak 26.x Clustered Docker Compose
+# Multi-node HA setup with JDBC_PING2 discovery and Nginx load balancer
+#
+# Full tutorial: https://www.iamdevbox.com/posts/keycloak-docker-compose-production-deployment-guide/
+#
+# Usage:
+#   1. Copy .env.example to .env and set passwords
+#   2. Place TLS certs in ./ssl/ (fullchain.pem + privkey.pem)
+#   3. docker compose -f docker-compose.cluster.yml up -d
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: keycloak-postgres
+    restart: unless-stopped
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=256MB"
+      - "-c"
+      - "effective_cache_size=768MB"
+      - "-c"
+      - "work_mem=4MB"
+      - "-c"
+      - "max_connections=80"
+      - "-c"
+      - "random_page_cost=1.1"
+      - "-c"
+      - "log_min_duration_statement=500"
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  keycloak-1:
+    image: quay.io/keycloak/keycloak:26.1
+    container_name: keycloak-1
+    command: start --optimized
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${DB_PASSWORD}
+      KC_DB_POOL_INITIAL_SIZE: 20
+      KC_DB_POOL_MIN_SIZE: 20
+      KC_DB_POOL_MAX_SIZE: 20
+      KC_HOSTNAME: ${KC_HOSTNAME:-https://auth.example.com}
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      KC_CACHE: ispn
+      KC_CACHE_STACK: jdbc-ping
+      KC_FEATURES_DISABLED: ${KC_FEATURES_DISABLED:-impersonation}
+      KC_HTTP_MAX_QUEUED_REQUESTS: 1000
+      KC_LOG_LEVEL: info
+      KC_LOG_CONSOLE_OUTPUT: json
+      JAVA_OPTS_APPEND: "-Djava.net.preferIPv4Stack=true"
+    networks:
+      - frontend
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/9000 && echo -e 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && cat <&3 | grep -q '\"status\": \"UP\"'"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+
+  keycloak-2:
+    image: quay.io/keycloak/keycloak:26.1
+    container_name: keycloak-2
+    command: start --optimized
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak-1:
+        condition: service_healthy
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${DB_PASSWORD}
+      KC_DB_POOL_INITIAL_SIZE: 20
+      KC_DB_POOL_MIN_SIZE: 20
+      KC_DB_POOL_MAX_SIZE: 20
+      KC_HOSTNAME: ${KC_HOSTNAME:-https://auth.example.com}
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"
+      KC_CACHE: ispn
+      KC_CACHE_STACK: jdbc-ping
+      KC_FEATURES_DISABLED: ${KC_FEATURES_DISABLED:-impersonation}
+      KC_HTTP_MAX_QUEUED_REQUESTS: 1000
+      KC_LOG_LEVEL: info
+      KC_LOG_CONSOLE_OUTPUT: json
+      JAVA_OPTS_APPEND: "-Djava.net.preferIPv4Stack=true"
+    networks:
+      - frontend
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/9000 && echo -e 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && cat <&3 | grep -q '\"status\": \"UP\"'"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+
+  nginx:
+    image: nginx:alpine
+    container_name: keycloak-nginx
+    restart: unless-stopped
+    ports:
+      - "443:443"
+      - "80:80"
+    volumes:
+      - ./nginx/keycloak.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./ssl:/etc/nginx/ssl:ro
+    depends_on:
+      keycloak-1:
+        condition: service_healthy
+      keycloak-2:
+        condition: service_healthy
+    networks:
+      - frontend
+
+volumes:
+  pgdata:
+
+networks:
+  frontend:
+    driver: bridge
+  internal:
+    driver: bridge
+    internal: true
