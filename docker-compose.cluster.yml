@@ -6,7 +6,7 @@
 # Usage:
 #   1. Copy .env.example to .env and set passwords
 #   2. Place TLS certs in ./ssl/ (fullchain.pem + privkey.pem)
-#   3. docker compose -f docker-compose.cluster.yml up -d
+#   3. docker compose -f docker-compose.cluster.yml up -d --build
 
 services:
   postgres:
@@ -43,7 +43,11 @@ services:
       start_period: 30s
 
   keycloak-1:
-    image: quay.io/keycloak/keycloak:26.1
+    build:
+      context: .
+      args:
+        KC_FEATURES_DISABLED: ${KC_FEATURES_DISABLED:-impersonation}
+    image: keycloak-optimized:26.8.3
     container_name: keycloak-1
     command: start --optimized
     restart: unless-stopped
@@ -51,7 +55,6 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
       KC_DB_USERNAME: keycloak
       KC_DB_PASSWORD: ${DB_PASSWORD}
@@ -61,13 +64,11 @@ services:
       KC_HOSTNAME: ${KC_HOSTNAME:-https://auth.example.com}
       KC_HTTP_ENABLED: "true"
       KC_PROXY_HEADERS: xforwarded
-      KC_HEALTH_ENABLED: "true"
-      KC_METRICS_ENABLED: "true"
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      KC_HTTP_METRICS_HISTOGRAMS_ENABLED: "true"
       KC_CACHE: ispn
       KC_CACHE_STACK: jdbc-ping
-      KC_FEATURES_DISABLED: ${KC_FEATURES_DISABLED:-impersonation}
       KC_HTTP_MAX_QUEUED_REQUESTS: 1000
       KC_LOG_LEVEL: info
       KC_LOG_CONSOLE_OUTPUT: json
@@ -83,7 +84,8 @@ services:
       start_period: 90s
 
   keycloak-2:
-    image: quay.io/keycloak/keycloak:26.1
+    image: keycloak-optimized:26.8.3   # built by keycloak-1
+    pull_policy: never
     container_name: keycloak-2
     command: start --optimized
     restart: unless-stopped
@@ -93,7 +95,6 @@ services:
       keycloak-1:
         condition: service_healthy
     environment:
-      KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
       KC_DB_USERNAME: keycloak
       KC_DB_PASSWORD: ${DB_PASSWORD}
@@ -103,11 +104,9 @@ services:
       KC_HOSTNAME: ${KC_HOSTNAME:-https://auth.example.com}
       KC_HTTP_ENABLED: "true"
       KC_PROXY_HEADERS: xforwarded
-      KC_HEALTH_ENABLED: "true"
-      KC_METRICS_ENABLED: "true"
+      KC_HTTP_METRICS_HISTOGRAMS_ENABLED: "true"
       KC_CACHE: ispn
       KC_CACHE_STACK: jdbc-ping
-      KC_FEATURES_DISABLED: ${KC_FEATURES_DISABLED:-impersonation}
       KC_HTTP_MAX_QUEUED_REQUESTS: 1000
       KC_LOG_LEVEL: info
       KC_LOG_CONSOLE_OUTPUT: json

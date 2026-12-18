@@ -14,13 +14,20 @@ cd keycloak-docker-production
 # Configure
 cp .env.example .env
 # Edit .env with your passwords and hostname
+# (local test: KC_HOSTNAME=http://localhost:8080)
 
 # Single node
-docker compose up -d
+docker compose up -d --build
 
 # Clustered (2 nodes + Nginx)
-docker compose -f docker-compose.cluster.yml up -d
+docker compose -f docker-compose.cluster.yml up -d --build
 ```
+
+## Build-time vs runtime options
+
+Database vendor, health, metrics and disabled features are **build-time** options, set in the `Dockerfile`. Passwords, hostname and proxy settings are **runtime** options, set in the Compose files. With `start --optimized`, a build-time option that differs at runtime makes Keycloak exit. After changing `KC_FEATURES_DISABLED`, rebuild with `--build`.
+
+Versions before this change ran `start --optimized` on the unbuilt stock image and did not start.
 
 ## What's Included
 
@@ -28,7 +35,7 @@ docker compose -f docker-compose.cluster.yml up -d
 |------|-------------|
 | `docker-compose.yml` | Single-node production setup |
 | `docker-compose.cluster.yml` | 2-node HA cluster with Nginx load balancer |
-| `Dockerfile` | Optimized build for faster startup (~10s vs ~30s) |
+| `Dockerfile` | Required build step for `start --optimized` |
 | `nginx/keycloak.conf` | Nginx reverse proxy with TLS, admin restriction, path filtering |
 | `.env.example` | Environment variable template |
 
